@@ -50,12 +50,40 @@ on:
       - "!INSTALL.md"
       - "!README.md"
   workflow_dispatch:
+  schedule:
+    - cron: "17 9 * * *"
+
+concurrency: website-${{ github.event_name == 'pull_request' && github.ref || 'deploy' }}
 
 permissions:
   contents: write
 
 jobs:
+  refresh-folio:
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: axdy/folio
+          ref: dist
+          path: _folio
+          persist-credentials: false
+      - name: Stage the reader
+        run: |
+          test -s _folio/papers.json
+          mkdir _reader
+          cp _folio/{index.html,main.css,main.js,*.svg,papers.json} _reader/
+      - name: Update only the Folio directory
+        uses: JamesIves/github-pages-deploy-action@v4
+        with:
+          branch: gh-pages
+          folder: _reader
+          target-folder: folio
+
   deploy:
+    if: github.event_name != 'schedule'
     # available images: https://github.com/actions/runner-images#available-images
     runs-on: ubuntu-latest
     steps:
@@ -64,7 +92,7 @@ jobs:
       - name: Setup Ruby
         uses: ruby/setup-ruby@v1
         with:
-          ruby-version: "3.2.2"
+          ruby-version: "3.2"
           bundler-cache: true
       - name: Update _config.yml ⚙️
         uses: fjogeleit/yaml-update-action@main
@@ -73,6 +101,9 @@ jobs:
           valueFile: "_config.yml"
           propertyPath: "giscus.repo"
           value: ${{ github.repository }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
       - name: Install and Build 🔧
         run: |
           pip3 install --upgrade jupyter
@@ -82,8 +113,20 @@ jobs:
         run: |
           npm install -g purgecss
           purgecss -c purgecss.config.js
+      - name: Fetch the static Folio reader
+        uses: actions/checkout@v4
+        with:
+          repository: axdy/folio
+          ref: dist
+          path: _folio
+          persist-credentials: false
+      - name: Install Folio after CSS processing
+        run: |
+          test -s _folio/papers.json
+          cp _folio/{index.html,main.css,main.js,*.svg,papers.json} _site/folio/
       - name: Deploy 🚀
         if: github.event_name != 'pull_request'
         uses: JamesIves/github-pages-deploy-action@v4
         with:
           folder: _site
+          clean-exclude: CNAME
